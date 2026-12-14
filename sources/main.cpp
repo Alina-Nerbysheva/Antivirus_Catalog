@@ -1,0 +1,82 @@
+#include "AuthManager.h"
+#include "BinaryStorage.h"
+#include "LoginDialog.h"
+#include "MainWindow.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QMessageBox>
+#include <QString>
+#include <exception>
+#include <string>
+
+using namespace std;
+
+int main(int argc, char* argv[]) {
+    QApplication app(argc, argv);
+
+    QDir().mkpath("data");
+
+    string authPath = "data/users.bin";
+    string catalogPath = "data/catalog.bin";
+    string filteredPath = "data/filtered.bin";
+
+    try {
+        AuthManager auth(authPath);
+        QString activeUser;
+
+        if (!auth.isInitialized()) {
+            while (true) {
+                LoginDialog setupDlg(LOGIN_MODE_REGISTER);
+                if (setupDlg.exec() != QDialog::Accepted) {
+                    return 0;
+                }
+                try {
+                    auth.registerUser(setupDlg.getLogin().toStdString(), setupDlg.getPassword().toStdString());
+                    activeUser = setupDlg.getLogin();
+                    QMessageBox::information(
+                        nullptr,
+                        "Готово",
+                        "Учётная запись создана. Теперь доступен вход в общий каталог."
+                    );
+                    break;
+                } catch (const exception& error) {
+                    QMessageBox::warning(nullptr, "Ошибка настройки", QString::fromStdString(error.what()));
+                }
+            }
+        } else {
+            bool firstAttempt = true;
+            while (true) {
+                LoginDialog loginDlg(LOGIN_MODE_SIGN_IN);
+                if (!firstAttempt) {
+                    loginDlg.setStatusMessage("Неверный логин или пароль.", true);
+                }
+                firstAttempt = false;
+
+                if (loginDlg.exec() != QDialog::Accepted) {
+                    return 0;
+                }
+                try {
+                    if (auth.verifyLogin(loginDlg.getLogin().toStdString(), loginDlg.getPassword().toStdString())) {
+                        activeUser = loginDlg.getLogin();
+                        break;
+                    }
+                } catch (const exception& error) {
+                    QMessageBox::warning(nullptr, "Ошибка входа", QString::fromStdString(error.what()));
+                }
+            }
+        }
+
+        BinaryStorage mainStorage(catalogPath);
+        BinaryStorage filteredStorage(filteredPath);
+        mainStorage.createEmptyIfNotExists();
+        filteredStorage.createEmptyIfNotExists();
+
+        MainWindow mainWin(mainStorage, filteredStorage, auth, activeUser);
+        mainWin.show();
+        return app.exec();
+    } catch (const exception& error) {
+        QMessageBox::critical(nullptr, "Ошибка", QString::fromStdString(error.what()));
+        return 1;
+    }
+}
