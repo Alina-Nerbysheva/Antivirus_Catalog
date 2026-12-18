@@ -138,7 +138,7 @@ size_t exportToCsv(const string& filePath, const vector<AntivirusRecord>& items)
     if (!out.is_open()) {
         throw runtime_error("Ошибка файла: не удалось открыть файл для экспорта.");
     }
-    out << "name;vendor;version;update_date;license_type;release_year;protection;performance;features;false_pos;is_active\n";
+    out << "Название;Разработчик;Версия;Дата обновления;Лицензия;Год выпуска;Защита;Скорость;Функции;Ложные тревоги;Активна\n";
 
     size_t count = 0;
     for (size_t i = 0; i < items.size(); i++) {
@@ -170,7 +170,7 @@ size_t importFromCsv(const string& filePath, BinaryStorage& mainStorage, vector<
         if (line.empty()) {
             continue;
         }
-        if (lineNum == 1 && line.find("name;") == 0) {
+        if (lineNum == 1 && line.find("Название;") == 0) {
             continue;
         }
         vector<string> cols = splitLine(line);

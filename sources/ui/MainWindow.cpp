@@ -172,17 +172,17 @@ static bool askPasswordChange(const QString& userLogin, QString& outOldPass, QSt
     return true;
 }
 
-static QString makeStatsText(const StatsInfo& s) {
-    QString msg = "Всего записей: " + QString::number((int)s.totalCount) + "\n\n";
-    msg += "Коммерческая: " + QString::number((int)s.commercialCount) + " (ср. " + QString::number(s.avgCommercialRating, 'f', 2) + ")\n";
-    msg += "Бесплатная: " + QString::number((int)s.freeCount) + " (ср. " + QString::number(s.avgFreeRating, 'f', 2) + ")\n";
-    msg += "Условно-бесплатная: " + QString::number((int)s.freemiumCount) + " (ср. " + QString::number(s.avgFreemiumRating, 'f', 2) + ")\n\n";
-    msg += "Устаревших записей: " + QString::number((int)s.outdatedCount) + "\n";
-    if (!s.latestUpdateDate.empty()) {
-        msg += "Последнее обновление: " + QString::fromStdString(s.latestUpdateDate) + "\n";
+static QString makeStatsText(const StatsInfo& stats) {
+    QString msg = "Всего записей: " + QString::number((int)stats.totalCount) + "\n\n";
+    msg += "Коммерческая: " + QString::number((int)stats.commercialCount) + " (ср. " + QString::number(stats.avgCommercialRating, 'f', 1) + ")\n";
+    msg += "Бесплатная: " + QString::number((int)stats.freeCount) + " (ср. " + QString::number(stats.avgFreeRating, 'f', 1) + ")\n";
+    msg += "Условно-бесплатная: " + QString::number((int)stats.freemiumCount) + " (ср. " + QString::number(stats.avgFreemiumRating, 'f', 1) + ")\n\n";
+    msg += "Устаревших записей: " + QString::number((int)stats.outdatedCount) + "\n";
+    if (!stats.latestUpdateDate.empty()) {
+        msg += "Последнее обновление: " + QString::fromStdString(stats.latestUpdateDate) + "\n";
     }
-    msg += s.hasTopRecord ? ("Лучший рейтинг: " + QString::fromStdString(s.topRecord.getName()) + " (" + 
-        QString::number(s.topRecord.calculateTotalRating(), 'f', 1) + ")") : "Лучший рейтинг: нет записей";
+    msg += stats.hasTopRecord ? ("Лучший рейтинг: " + QString::fromStdString(stats.topRecord.getName()) + " (" + 
+        QString::number(stats.topRecord.calculateTotalRating(), 'f', 1) + ")") : "Лучший рейтинг: нет записей";
     return msg;
 }
 
@@ -221,7 +221,25 @@ void MainWindow::setupUi() {
 
     QMenu* helpMenu = menuBar()->addMenu("Справка");
     connect(helpMenu->addAction("О программе"), &QAction::triggered, this, [this]() {
-        QMessageBox::information(this, "О программе", "Каталог: " + QString::fromStdString(mainStorage.getFilePath()));
+        QMessageBox::information(this, "О программе", 
+            "Справочник антивирусных программ\n\n"
+            "Каталог: " + QString::fromStdString(mainStorage.getFilePath()) + "\n"
+            "Пользователи: data/users.bin\n"
+            "Второй файл: data/filtered.bin\n\n"
+            "Пользователь: " + currentUser
+        );
+    });
+
+    connect(helpMenu->addAction("Справка"), &QAction::triggered, this, [this]() {
+        QMessageBox::information(
+            this,
+            "Справка",
+            "• Клик по названию – описание записи.\n"
+            "• Устаревшие базы (> 365 дней) подсвечены красным.\n"
+            "• Рейтинг считается автоматически: защита 40%, скорость 20%, функции 20%, ложные тревоги 10%, цена 10%.\n"
+            "• 2-й файл: коммерческая лицензия, рейтинг ≥ 8.0.\n"
+            "• CSV: разделитель «;», колонки Название;Разработчик;Версия;Дата обновления;Лицензия;Год выпуска;Защита;Скорость;Функции;Ложные тревоги;Активна."
+        );
     });
 
     QWidget* central = new QWidget(this);
@@ -232,7 +250,6 @@ void MainWindow::setupUi() {
     sortFieldCombo = new QComboBox(this);
     sortFieldCombo->addItem("Название (А-Я)", SORT_BY_NAME);
     sortFieldCombo->addItem("Разработчик", SORT_BY_VENDOR);
-    sortFieldCombo->addItem("Версия", SORT_BY_VERSION);
     sortFieldCombo->addItem("Лицензия", SORT_BY_LICENSE);
     sortFieldCombo->addItem("Год", SORT_BY_YEAR);
     sortFieldCombo->addItem("Дата обновления", SORT_BY_UPDATE_DATE);
@@ -281,8 +298,6 @@ void MainWindow::setupUi() {
     QPushButton* editBtn = new QPushButton("Изменить", this);
     QPushButton* delBtn = new QPushButton("Удалить", this);
     QPushButton* statsBtn = new QPushButton("Статистика", this);
-    QPushButton* expCsvBtn = new QPushButton("Экспорт CSV", this);
-    QPushButton* impCsvBtn = new QPushButton("Импорт CSV", this);
 
     connect(searchBtn, &QPushButton::clicked, this, &MainWindow::onSearch);
     connect(filterBtn, &QPushButton::clicked, this, &MainWindow::onFilter);
@@ -290,8 +305,6 @@ void MainWindow::setupUi() {
     connect(editBtn, &QPushButton::clicked, this, &MainWindow::onEdit);
     connect(delBtn, &QPushButton::clicked, this, &MainWindow::onDelete);
     connect(statsBtn, &QPushButton::clicked, this, &MainWindow::onShowStats);
-    connect(expCsvBtn, &QPushButton::clicked, this, &MainWindow::onExportCsv);
-    connect(impCsvBtn, &QPushButton::clicked, this, &MainWindow::onImportCsv);
 
     bar->addWidget(searchEdit, 1);
     bar->addWidget(searchBtn);
@@ -299,9 +312,8 @@ void MainWindow::setupUi() {
     bar->addWidget(addBtn);
     bar->addWidget(editBtn);
     bar->addWidget(delBtn);
+    bar->addStretch();
     bar->addWidget(statsBtn);
-    bar->addWidget(expCsvBtn);
-    bar->addWidget(impCsvBtn);
     mainLayout->addLayout(bar);
 
     statusLabel = new QLabel("Записей в списке: 0", this);
@@ -342,6 +354,9 @@ void MainWindow::fillTable(const vector<AntivirusRecord>& list) {
         QTableWidgetItem* nameItem = new QTableWidgetItem(QString::fromStdString(list[idx].getName()));
         nameItem->setData(Qt::UserRole, origIdx);
 
+        QTableWidgetItem* ratingItem = new QTableWidgetItem(QString::number(list[idx].calculateTotalRating(), 'f', 1));
+        ratingItem->setTextAlignment(Qt::AlignCenter);
+
         QList<QTableWidgetItem*> cols = {
             nameItem,
             new QTableWidgetItem(QString::fromStdString(list[idx].getVendor())),
@@ -349,11 +364,11 @@ void MainWindow::fillTable(const vector<AntivirusRecord>& list) {
             new QTableWidgetItem(QString::fromStdString(AntivirusRecord::licenseTypeToString(list[idx].getLicenseType()))),
             new QTableWidgetItem(QString::number(list[idx].getReleaseYear())),
             new QTableWidgetItem(QString::fromStdString(list[idx].getUpdateDate())),
-            new QTableWidgetItem(QString::number(list[idx].calculateTotalRating(), 'f', 1))
+            ratingItem
         };
-        for (int c = 0; c < cols.size(); c++) {
-            if (outdated) cols[c]->setBackground(bg);
-            table->setItem(row, c, cols[c]);
+        for (int col = 0; col < cols.size(); col++) {
+            if (outdated) cols[col]->setBackground(bg);
+            table->setItem(row, col, cols[col]);
         }
     }
 }
@@ -412,7 +427,7 @@ void MainWindow::onEdit() {
 void MainWindow::onDelete() {
     int idx = getSelectedIndex();
     if (idx < 0 || (size_t)idx >= allRecords.size()) {
-        QMessageBox::information(this, "Внимание", "Выберите запись для удаления.");
+        QMessageBox::information(this, "Внимание", "Выберите запись для удаления");
         return;
     }
     if (QMessageBox::question(this, "Подтверждение", "Удалить выбранную запись?") != QMessageBox::Yes) return;
@@ -420,7 +435,7 @@ void MainWindow::onDelete() {
     try {
         if (mainStorage.deleteRecordAt((size_t)idx)) {
             reloadTable();
-            QMessageBox::information(this, "Готово", "Запись удалена.");
+            QMessageBox::information(this, "Готово", "Запись удалена");
         }
     } catch (const exception& error) {
         QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
@@ -430,17 +445,32 @@ void MainWindow::onDelete() {
 void MainWindow::onSearch() {
     QString qName = searchEdit->text().trimmed();
     if (qName.isEmpty()) {
-        QMessageBox::information(this, "Поиск", "Введите название для поиска.");
+        QMessageBox::information(this, "Поиск", "Введите название для поиска");
         return;
     }
     try {
-        AntivirusRecord found;
-        size_t pos = 0;
-        if (!mainStorage.findByName(qName.toStdString(), found, pos)) {
-            QMessageBox::information(this, "Поиск", "Ничего не найдено.");
+        vector<AntivirusRecord> matches;
+        for (size_t i = 0; i < allRecords.size(); i++) {
+            QString name = QString::fromStdString(allRecords[i].getName());
+            if (name.contains(qName, Qt::CaseInsensitive)) {
+                matches.push_back(allRecords[i]);
+            }
+        }
+        if (matches.empty()) {
+            QMessageBox::information(this, "Поиск", "Ничего не найдено");
             return;
         }
-        QMessageBox::information(this, "Найдено (№" + QString::number((int)pos + 1) + ")", buildShortDescription(found));
+        if (matches.size() == 1) {
+            QMessageBox::information(this, "Найдено", buildShortDescription(matches[0]));
+        } else {
+            QString text = "Найдено записей: " + QString::number((int)matches.size()) + "\n\n";
+            for (size_t i = 0; i < matches.size(); i++) {
+                text += QString::number((int)i + 1) + ". " +
+                    QString::fromStdString(matches[i].getName()) +
+                    " (" + QString::fromStdString(matches[i].getVendor()) + ")\n";
+            }
+            QMessageBox::information(this, "Результаты поиска", text);
+        }
     } catch (const exception& error) {
         QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
     }
@@ -491,7 +521,8 @@ void MainWindow::onCheckActualDates() {
 void MainWindow::onExportSecondFile() {
     try {
         size_t count = exportHighRateCom(mainStorage, filteredStorage);
-        QMessageBox::information(this, "2-й файл", "Записано объектов: " + QString::number((int)count));
+        QMessageBox::information(this, "2-й файл", "Записано объектов: " + QString::number((int)count) +
+            "\n\nУсловия отбора: коммерческая лицензия, итоговый рейтинг ≥ 8.0 ");
     } catch (const exception& error) {
         QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
     }
@@ -500,13 +531,13 @@ void MainWindow::onViewSecondFile() {
     try {
         vector<AntivirusRecord> items = filteredStorage.readAll();
         if (items.empty()) {
-            QMessageBox::information(this, "2-й файл", "Второй файл пуст.");
+            QMessageBox::information(this, "2-й файл", "Второй файл пуст.\n Условия отбора: коммерческая лицензия, итоговый рейтинг ≥ 8.0");
             return;
         }
-        QString text;
+        QString text = "Условия отбора: коммерческая лицензия, рейтинг ≥ 8.0\n\n";
         for (size_t i = 0; i < items.size(); i++) {
             text += QString::number((int)i + 1) + ". " + QString::fromStdString(items[i].getName()) +
-                " — рейтинг " + QString::number(items[i].calculateTotalRating(), 'f', 1) + "\n";
+                " – рейтинг " + QString::number(items[i].calculateTotalRating(), 'f', 1) + "\n";
         }
         QMessageBox::information(this, "Содержимое 2-го файла", text);
     } catch (const exception& error) {
