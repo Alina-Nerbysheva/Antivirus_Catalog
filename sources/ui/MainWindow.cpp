@@ -23,11 +23,23 @@
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QDateTime>
+#include <QDir>
 
+#include <fstream>
 #include <algorithm>
 #include <exception>
 
 using namespace std;
+
+static void appendHistoryLog(const QString& user, const QString& action, const QString& details) {
+    QDir().mkpath("data");
+    ofstream out("data/history.log", ios::app);
+    if (!out.is_open()) return;
+
+    QString ts = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
+    out << ts.toStdString() << " | " << user.toStdString() << " | " << action.toStdString() << " | " << details.toStdString() << "\n";
+}
 
 static AntivirusUiItem recordToUi(const AntivirusRecord& rec) {
     AntivirusUiItem item;
@@ -186,8 +198,8 @@ static QString makeStatsText(const StatsInfo& stats) {
     return msg;
 }
 
-MainWindow::MainWindow(BinaryStorage& mainFile, BinaryStorage& filteredFile, AuthManager& authManager, const QString& userName, QWidget* parent)
-        : QMainWindow(parent), mainStorage(mainFile), filteredStorage(filteredFile), auth(authManager), currentUser(userName), maxAgeDays(365) {
+MainWindow::MainWindow(BinaryStorage& mainFile, BinaryStorage& filteredFile, AuthManager& authManager, const QString& userName, int role, QWidget* parent)
+        : QMainWindow(parent), role(role), mainStorage(mainFile), filteredStorage(filteredFile), auth(authManager), currentUser(userName), maxAgeDays(365) {
     setWindowTitle("Справочник антивирусных программ");
     setupUi();
     reloadTable();
@@ -195,29 +207,52 @@ MainWindow::MainWindow(BinaryStorage& mainFile, BinaryStorage& filteredFile, Aut
 
 void MainWindow::setupUi() {
     resize(1040, 580);
-
+    // у читетеля доступен экспорт, статистика, поиск, фильтр, сортировка
+    bool adminAccess = isAdmin();
     QMenu* fileMenu = menuBar()->addMenu("Файл");
-    connect(fileMenu->addAction("Зарегистрировать пользователя"), &QAction::triggered, this, &MainWindow::onRegisterUser);
+    QAction* registerUserAction = fileMenu->addAction("Зарегистрировать пользователя");
+    registerUserAction->setEnabled(adminAccess);
+    connect(registerUserAction, &QAction::triggered, this, &MainWindow::onRegisterUser);
+    
     connect(fileMenu->addAction("Сменить пароль"), &QAction::triggered, this, &MainWindow::onChangePassword);
     fileMenu->addSeparator();
     connect(fileMenu->addAction("Экспорт в CSV"), &QAction::triggered, this, &MainWindow::onExportCsv);
-    connect(fileMenu->addAction("Импорт из CSV"), &QAction::triggered, this, &MainWindow::onImportCsv);
+
+    QAction* importCsvAction = fileMenu->addAction("Импорт из CSV");
+    importCsvAction->setEnabled(adminAccess);
+    connect(importCsvAction, &QAction::triggered, this, &MainWindow::onImportCsv);
+
     connect(fileMenu->addAction("Обновить из файла"), &QAction::triggered, this, &MainWindow::reloadTable);
     fileMenu->addSeparator();
     connect(fileMenu->addAction("Выход"), &QAction::triggered, this, &QWidget::close);
 
     QMenu* recMenu = menuBar()->addMenu("Записи");
-    connect(recMenu->addAction("Добавить"), &QAction::triggered, this, &MainWindow::onAdd);
-    connect(recMenu->addAction("Изменить"), &QAction::triggered, this, &MainWindow::onEdit);
-    connect(recMenu->addAction("Удалить"), &QAction::triggered, this, &MainWindow::onDelete);
+    QAction* addAction = recMenu->addAction("Добавить");
+    QAction* editAction = recMenu->addAction("Изменить");
+    QAction* deleteAction = recMenu->addAction("Удалить");
+    addAction->setEnabled(adminAccess);
+    editAction->setEnabled(adminAccess);
+    deleteAction->setEnabled(adminAccess);
+    connect(addAction, &QAction::triggered, this, &MainWindow::onAdd);
+    connect(editAction, &QAction::triggered, this, &MainWindow::onEdit);
+    connect(deleteAction, &QAction::triggered, this, &MainWindow::onDelete);
+
     connect(recMenu->addAction("Поиск"), &QAction::triggered, this, &MainWindow::onSearch);
     connect(recMenu->addAction("Фильтр"), &QAction::triggered, this, &MainWindow::onFilter);
 
     QMenu* opsMenu = menuBar()->addMenu("Операции");
     connect(opsMenu->addAction("Проверить актуальность баз"), &QAction::triggered, this, &MainWindow::onCheckActualDates);
-    connect(opsMenu->addAction("Сформировать 2-й файл"), &QAction::triggered, this, &MainWindow::onExportSecondFile);
+
+    QAction* exportSecondAction = opsMenu->addAction("Сформировать 2-й файл");
+    exportSecondAction->setEnabled(adminAccess);
+    connect(exportSecondAction, &QAction::triggered, this, &MainWindow::onExportSecondFile);
+
+    QAction *exportSecondCsvAct = opsMenu->addAction("Экспорт 2-го файла в CSV");
+    connect(exportSecondCsvAct, &QAction::triggered, this, &MainWindow::onExportSecondFileCsv);
+
     connect(opsMenu->addAction("Показать 2-й файл"), &QAction::triggered, this, &MainWindow::onViewSecondFile);
     connect(opsMenu->addAction("Статистика"), &QAction::triggered, this, &MainWindow::onShowStats);
+    connect(opsMenu->addAction("Сравнить записи"), &QAction::triggered, this, &MainWindow::onCompare);
 
     QMenu* helpMenu = menuBar()->addMenu("Справка");
     connect(helpMenu->addAction("О программе"), &QAction::triggered, this, [this]() {
@@ -238,7 +273,7 @@ void MainWindow::setupUi() {
             "• Устаревшие базы (> 365 дней) подсвечены красным.\n"
             "• Рейтинг считается автоматически: защита 40%, скорость 20%, функции 20%, ложные тревоги 10%, цена 10%.\n"
             "• 2-й файл: коммерческая лицензия, рейтинг ≥ 8.0.\n"
-            "• CSV: разделитель «;», колонки Название;Разработчик;Версия;Дата обновления;Лицензия;Год выпуска;Защита;Скорость;Функции;Ложные тревоги;Активна."
+            "• CSV: разделитель «;», колонки Название;Разработчик;Версия;Дата обновления;Лицензия;Год выпуска;Защита;Скорость;Функции;Ложные тревоги."
         );
     });
 
@@ -297,13 +332,19 @@ void MainWindow::setupUi() {
     QPushButton* addBtn = new QPushButton("Добавить", this);
     QPushButton* editBtn = new QPushButton("Изменить", this);
     QPushButton* delBtn = new QPushButton("Удалить", this);
+    QPushButton* compareBtn = new QPushButton("Сравнить", this);
     QPushButton* statsBtn = new QPushButton("Статистика", this);
+
+    addBtn->setEnabled(adminAccess);
+    editBtn->setEnabled(adminAccess);
+    delBtn->setEnabled(adminAccess);
 
     connect(searchBtn, &QPushButton::clicked, this, &MainWindow::onSearch);
     connect(filterBtn, &QPushButton::clicked, this, &MainWindow::onFilter);
     connect(addBtn, &QPushButton::clicked, this, &MainWindow::onAdd);
     connect(editBtn, &QPushButton::clicked, this, &MainWindow::onEdit);
     connect(delBtn, &QPushButton::clicked, this, &MainWindow::onDelete);
+    connect(compareBtn, &QPushButton::clicked, this, &MainWindow::onCompare);
     connect(statsBtn, &QPushButton::clicked, this, &MainWindow::onShowStats);
 
     bar->addWidget(searchEdit, 1);
@@ -312,6 +353,7 @@ void MainWindow::setupUi() {
     bar->addWidget(addBtn);
     bar->addWidget(editBtn);
     bar->addWidget(delBtn);
+    bar->addWidget(compareBtn);
     bar->addStretch();
     bar->addWidget(statsBtn);
     mainLayout->addLayout(bar);
@@ -396,7 +438,8 @@ void MainWindow::onAdd() {
     try {
         mainStorage.appendRecord(uiToRecord(dlg.getItem()));
         reloadTable();
-        QMessageBox::information(this, "Готово", "Запись добавлена.");
+        appendHistoryLog(currentUser, "ADD", dlg.getItem().name);
+        QMessageBox::information(this, "Готово", "Запись добавлена");
     } catch (const exception& error) {
         QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
     }
@@ -405,7 +448,7 @@ void MainWindow::onAdd() {
 void MainWindow::onEdit() {
     int idx = getSelectedIndex();
     if (idx < 0 || (size_t)idx >= allRecords.size()) {
-        QMessageBox::information(this, "Внимание", "Выберите запись для изменения.");
+        QMessageBox::information(this, "Внимание", "Выберите запись для изменения");
         return;
     }
     if (QMessageBox::question(this, "Подтверждение", "Изменить выбранную запись?") != QMessageBox::Yes) return;
@@ -417,7 +460,8 @@ void MainWindow::onEdit() {
     try {
         if (mainStorage.updateRecordAt((size_t)idx, uiToRecord(dlg.getItem()))) {
             reloadTable();
-            QMessageBox::information(this, "Готово", "Запись изменена.");
+            appendHistoryLog(currentUser, "EDIT", dlg.getItem().name);
+            QMessageBox::information(this, "Готово", "Запись изменена");
         }
     } catch (const exception& error) {
         QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
@@ -434,7 +478,9 @@ void MainWindow::onDelete() {
 
     try {
         if (mainStorage.deleteRecordAt((size_t)idx)) {
+            QString deletedName = QString::fromStdString(allRecords[(size_t)idx].getName());
             reloadTable();
+            appendHistoryLog(currentUser, "DELETE", deletedName);
             QMessageBox::information(this, "Готово", "Запись удалена");
         }
     } catch (const exception& error) {
@@ -445,35 +491,19 @@ void MainWindow::onDelete() {
 void MainWindow::onSearch() {
     QString qName = searchEdit->text().trimmed();
     if (qName.isEmpty()) {
-        QMessageBox::information(this, "Поиск", "Введите название для поиска");
+        onApplySort();
         return;
     }
-    try {
-        vector<AntivirusRecord> matches;
-        for (size_t i = 0; i < allRecords.size(); i++) {
-            QString name = QString::fromStdString(allRecords[i].getName());
-            if (name.contains(qName, Qt::CaseInsensitive)) {
-                matches.push_back(allRecords[i]);
-            }
+    vector<AntivirusRecord> matches;
+    for (size_t i = 0; i < allRecords.size(); i++) {
+        QString name = QString::fromStdString(allRecords[i].getName());
+        QString vendor = QString::fromStdString(allRecords[i].getVendor());
+        if (name.contains(qName, Qt::CaseInsensitive) || vendor.contains(qName, Qt::CaseInsensitive)) {
+            matches.push_back(allRecords[i]);
         }
-        if (matches.empty()) {
-            QMessageBox::information(this, "Поиск", "Ничего не найдено");
-            return;
-        }
-        if (matches.size() == 1) {
-            QMessageBox::information(this, "Найдено", buildShortDescription(matches[0]));
-        } else {
-            QString text = "Найдено записей: " + QString::number((int)matches.size()) + "\n\n";
-            for (size_t i = 0; i < matches.size(); i++) {
-                text += QString::number((int)i + 1) + ". " +
-                    QString::fromStdString(matches[i].getName()) +
-                    " (" + QString::fromStdString(matches[i].getVendor()) + ")\n";
-            }
-            QMessageBox::information(this, "Результаты поиска", text);
-        }
-    } catch (const exception& error) {
-        QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
     }
+    fillTable(matches);
+    statusLabel->setText("Найдено: " + QString::number((int)matches.size()) + " из " + QString::number((int)allRecords.size()));
 }
 
 void MainWindow::onFilter() {
@@ -518,15 +548,39 @@ void MainWindow::onCheckActualDates() {
     }
 }
 
+
 void MainWindow::onExportSecondFile() {
     try {
         size_t count = exportHighRateCom(mainStorage, filteredStorage);
-        QMessageBox::information(this, "2-й файл", "Записано объектов: " + QString::number((int)count) +
-            "\n\nУсловия отбора: коммерческая лицензия, итоговый рейтинг ≥ 8.0 ");
+        appendHistoryLog(currentUser, "EXPORT_FILTERED_BIN", "data/filtered.bin (" + QString::number((int)count) + ")");
+        QMessageBox::information(
+            this,
+            "Формирование 2-го файла",
+            "Сформировано записей (коммерческая лицензия, рейтинг ≥ 8.0): " + QString::number((int)count)
+        );
     } catch (const exception& error) {
         QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
     }
 }
+
+void MainWindow::onExportSecondFileCsv() {
+    try {
+        vector<AntivirusRecord> items = filteredStorage.readAll();
+        if (items.empty()) {
+            QMessageBox::information(this, "Экспорт 2-го файла", "Второй файл пуст, выгружать нечего");
+            return;
+        }
+        QString path = QFileDialog::getSaveFileName(this, "Экспорт 2-го файла в CSV", "filtered_catalog.csv", "CSV files (*.csv);;All files (*)");
+        if (path.isEmpty()) return;
+
+        size_t exported = exportToCsv(path.toStdString(), items);
+        appendHistoryLog(currentUser, "EXPORT_FILTERED_CSV", path + " (" + QString::number((int)exported) + ")");
+        QMessageBox::information(this, "Экспорт завершён", "Выгружено записей из 2-го файла: " + QString::number((int)exported));
+    } catch (const exception& error) {
+        QMessageBox::warning(this, "Ошибка", QString::fromStdString(error.what()));
+    }
+}
+
 void MainWindow::onViewSecondFile() {
     try {
         vector<AntivirusRecord> items = filteredStorage.readAll();
@@ -550,11 +604,16 @@ void MainWindow::onShowStats() {
 }
 
 void MainWindow::onRegisterUser() {
-    LoginDialog dlg(LOGIN_MODE_REGISTER, this);
+    if (!isAdmin()) {
+        QMessageBox::warning(this, "Нет доступа", "Регистрировать пользователей может только администратор");
+        return;
+    }
+    LoginDialog dlg(LOGIN_MODE_REGISTER, true, this);
     while (dlg.exec() == QDialog::Accepted) {
         try {
-            auth.registerUser(dlg.getLogin().toStdString(), dlg.getPassword().toStdString());
-            QMessageBox::information(this, "Регистрация", "Пользователь зарегистрирован.");
+            auth.registerUser(dlg.getLogin().toStdString(), dlg.getPassword().toStdString(), dlg.getUserRole());
+            QString roleName = (dlg.getUserRole() == ADMIN) ? "Администратор" : "Читатель";
+            QMessageBox::information(this, "Регистрация", "Пользователь зарегистрирован.\nРоль: " + roleName);
             return;
         } catch (const exception& error) {
             QMessageBox::warning(this, "Ошибка регистрации", QString::fromStdString(error.what()));
@@ -591,6 +650,7 @@ void MainWindow::onImportCsv() {
         vector<string> errors;
         size_t imported = importFromCsv(path.toStdString(), mainStorage, &errors);
         reloadTable();
+        appendHistoryLog(currentUser, "IMPORT_CSV", path + " (+" + QString::number((int)imported) + ")");
 
         QString msg = "Импортировано записей: " + QString::number((int)imported);
         if (!errors.empty()) {
@@ -604,4 +664,126 @@ void MainWindow::onImportCsv() {
     } catch (const exception& error) {
         QMessageBox::warning(this, "Ошибка импорта", QString::fromStdString(error.what()));
     }
+}
+
+void MainWindow::onCompare() {
+    if (displayedRecords.size() < 2) {
+        QMessageBox::information(this, "Сравнение", "Нужно минимум 2 записи");
+        return;
+    }
+    QDialog pickDlg(this);
+    pickDlg.setWindowTitle("Выбор для сравнения");
+    QVBoxLayout* pickLayout = new QVBoxLayout(&pickDlg);
+
+    QComboBox* box1 = new QComboBox(&pickDlg);
+    QComboBox* box2 = new QComboBox(&pickDlg);
+    for (size_t i = 0; i < displayedRecords.size(); i++) {
+        QString label = QString::fromStdString(displayedRecords[i].getName()) + " (v" + QString::fromStdString(displayedRecords[i].getVersion()) + ")";
+        box1->addItem(label, (int)i);
+        box2->addItem(label, (int)i);
+    }
+    int cur = table->currentRow();
+    if (cur >= 0 && (size_t)cur < displayedRecords.size()) {
+        box1->setCurrentIndex(cur);
+        box2->setCurrentIndex(cur == 0 ? 1 : 0);
+    } else {
+        box2->setCurrentIndex(1);
+    }
+    pickLayout->addWidget(new QLabel("Первый:", &pickDlg));
+    pickLayout->addWidget(box1);
+    pickLayout->addWidget(new QLabel("Второй:", &pickDlg));
+    pickLayout->addWidget(box2);
+
+    QPushButton* okBtn = new QPushButton("Сравнить", &pickDlg);
+    connect(okBtn, &QPushButton::clicked, &pickDlg, &QDialog::accept);
+    pickLayout->addWidget(okBtn);
+
+    if (pickDlg.exec() != QDialog::Accepted) return;
+
+    int choice1 = box1->currentData().toInt();
+    int choice2 = box2->currentData().toInt();
+    if (choice1 == choice2) {
+        QMessageBox::information(this, "Сравнение", "Выберите два разных антивируса.");
+        return;
+    }
+    const AntivirusRecord& var1 = displayedRecords[(size_t)choice1];
+    const AntivirusRecord& var2 = displayedRecords[(size_t)choice2];
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Сравнение антивирусов");
+    dlg.resize(620, 380);
+    QVBoxLayout* layout = new QVBoxLayout(&dlg);
+
+    QTableWidget* compare = new QTableWidget(&dlg);
+    compare->setColumnCount(3);
+    compare->setHorizontalHeaderLabels({"Критерий", QString::fromStdString(var1.getName()), QString::fromStdString(var2.getName())});
+    compare->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    compare->horizontalHeader()->setStretchLastSection(true);
+    compare->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+
+    QBrush winBg(QColor(46, 107, 79));
+
+    const int rowsCount = 9;
+    compare->setRowCount(rowsCount);
+
+    QString labels[rowsCount] = {"Разработчик", "Версия", "Год выпуска", "Обновление баз","Защита", "Скорость", "Функции", "Ложные тревоги (меньше – лучше)",
+         "Рейтинг"};
+    QString val1[rowsCount] = {
+        QString::fromStdString(var1.getVendor()),
+        QString::fromStdString(var1.getVersion()),
+        QString::number(var1.getReleaseYear()),
+        QString::fromStdString(var1.getUpdateDate()),
+        QString::number(var1.getScoreProtection(), 'f', 1),
+        QString::number(var1.getScorePerformance(), 'f', 1),
+        QString::number(var1.getScoreFeatures(), 'f', 1),
+        QString::number(var1.getScoreFalsePos(), 'f', 1),
+        QString::number(var1.calculateTotalRating(), 'f', 1)
+    };
+    QString val2[rowsCount] = {
+        QString::fromStdString(var2.getVendor()),
+        QString::fromStdString(var2.getVersion()),
+        QString::number(var2.getReleaseYear()),
+        QString::fromStdString(var2.getUpdateDate()),
+        QString::number(var2.getScoreProtection(), 'f', 1),
+        QString::number(var2.getScorePerformance(), 'f', 1),
+        QString::number(var2.getScoreFeatures(), 'f', 1),
+        QString::number(var2.getScoreFalsePos(), 'f', 1),
+        QString::number(var2.calculateTotalRating(), 'f', 1)
+    };
+
+    // -1 не подсвечивать, 1 больше лучше, 2 меньше лучше
+    int mode[rowsCount] = { -1, -1, 1, -1, 1, 1, 1, 2, 1 };
+    double num1[rowsCount] = {
+        0, 0, (double)var1.getReleaseYear(), 0,
+        var1.getScoreProtection(), var1.getScorePerformance(), var1.getScoreFeatures(),
+        var1.getScoreFalsePos(), var1.calculateTotalRating()
+    };
+    double num2[rowsCount] = {
+        0, 0, (double)var2.getReleaseYear(), 0,
+        var2.getScoreProtection(), var2.getScorePerformance(), var2.getScoreFeatures(),
+        var2.getScoreFalsePos(), var2.calculateTotalRating()
+    };
+
+    for (int row = 0; row < rowsCount; row++) {
+        compare->setItem(row, 0, new QTableWidgetItem(labels[row]));
+        QTableWidgetItem* item1 = new QTableWidgetItem(val1[row]);
+        QTableWidgetItem* item2 = new QTableWidgetItem(val2[row]);
+
+        if (mode[row] == 1) {
+            if (num1[row] > num2[row]) item1->setBackground(winBg);
+            else if (num2[row] > num1[row]) item2->setBackground(winBg);
+        } else if (mode[row] == 2) {
+            if (num1[row] < num2[row]) item1->setBackground(winBg);
+            else if (num2[row] < num1[row]) item2->setBackground(winBg);
+        }
+        compare->setItem(row, 1, item1);
+        compare->setItem(row, 2, item2);
+    }
+    layout->addWidget(compare);
+
+    QPushButton* closeBtn = new QPushButton("Закрыть", &dlg);
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    layout->addWidget(closeBtn);
+
+    dlg.exec();
 }

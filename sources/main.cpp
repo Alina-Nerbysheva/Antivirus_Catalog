@@ -24,20 +24,26 @@ int main(int argc, char* argv[]) {
     try {
         AuthManager auth(authPath);
         QString activeUser;
+        int activeRole = READER;
 
         if (!auth.isInitialized()) {
             while (true) {
-                LoginDialog setupDlg(LOGIN_MODE_REGISTER);
+                LoginDialog setupDlg(LOGIN_MODE_REGISTER, false);
                 if (setupDlg.exec() != QDialog::Accepted) {
                     return 0;
                 }
                 try {
-                    auth.registerUser(setupDlg.getLogin().toStdString(), setupDlg.getPassword().toStdString());
+                    auth.registerUser(
+                        setupDlg.getLogin().toStdString(),
+                        setupDlg.getPassword().toStdString(),
+                        ADMIN
+                    );
                     activeUser = setupDlg.getLogin();
+                    activeRole = ADMIN;
                     QMessageBox::information(
                         nullptr,
                         "Готово",
-                        "Учётная запись создана. Теперь доступен вход в общий каталог."
+                        "Создана учётная запись администратора. Теперь доступен полный доступ к каталогу"
                     );
                     break;
                 } catch (const exception& error) {
@@ -47,7 +53,7 @@ int main(int argc, char* argv[]) {
         } else {
             bool firstAttempt = true;
             while (true) {
-                LoginDialog loginDlg(LOGIN_MODE_SIGN_IN);
+                LoginDialog loginDlg(LOGIN_MODE_SIGN_IN, false);
                 if (!firstAttempt) {
                     loginDlg.setStatusMessage("Неверный логин или пароль.", true);
                 }
@@ -59,6 +65,7 @@ int main(int argc, char* argv[]) {
                 try {
                     if (auth.verifyLogin(loginDlg.getLogin().toStdString(), loginDlg.getPassword().toStdString())) {
                         activeUser = loginDlg.getLogin();
+                        activeRole = auth.getRole(activeUser.toStdString());
                         break;
                     }
                 } catch (const exception& error) {
@@ -72,7 +79,7 @@ int main(int argc, char* argv[]) {
         mainStorage.createEmptyIfNotExists();
         filteredStorage.createEmptyIfNotExists();
 
-        MainWindow mainWin(mainStorage, filteredStorage, auth, activeUser);
+        MainWindow mainWin(mainStorage, filteredStorage, auth, activeUser, activeRole);
         mainWin.show();
         return app.exec();
     } catch (const exception& error) {

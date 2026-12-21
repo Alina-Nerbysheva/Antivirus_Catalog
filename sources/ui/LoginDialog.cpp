@@ -1,4 +1,5 @@
 #include "LoginDialog.h"
+#include "AuthManager.h"
 
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -6,13 +7,14 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QComboBox>
 
-LoginDialog::LoginDialog(int mode, QWidget* parent) : QDialog(parent), dialogMode(mode), confirmEdit(nullptr) {
+LoginDialog::LoginDialog(int mode, bool showRole, QWidget* parent) : QDialog(parent), dialogMode(mode), hasRole(showRole), confirmEdit(nullptr), roleCombo(nullptr) {
     bool isRegister = (dialogMode == LOGIN_MODE_REGISTER);
 
     setWindowTitle(isRegister ? "Первичная настройка доступа" : "Вход в справочник");
     setModal(true);
-    resize(390, isRegister ? 230 : 195);
+    resize(390, isRegister ? (hasRole ? 270 : 230) : 195);
 
     auto* layout = new QVBoxLayout(this);
 
@@ -39,6 +41,12 @@ LoginDialog::LoginDialog(int mode, QWidget* parent) : QDialog(parent), dialogMod
         confirmEdit->setEchoMode(QLineEdit::Password);
         confirmEdit->setPlaceholderText("Повторите пароль");
         form->addRow("Ещё раз:", confirmEdit);
+        if (hasRole) {
+            roleCombo = new QComboBox(this);
+            roleCombo->addItem("Читатель (только просмотр)", READER);
+            roleCombo->addItem("Администратор (полный доступ)", ADMIN);
+            form->addRow("Роль: ", roleCombo);
+        }
     }
     layout->addLayout(form);
 
@@ -79,6 +87,10 @@ QString LoginDialog::getPassword() const {
 
 QString LoginDialog::getConfirmPassword() const {
     return confirmEdit ? confirmEdit->text() : QString();
+}
+
+int LoginDialog::getUserRole() const {
+    return roleCombo ? roleCombo->currentData().toInt() : READER;
 }
 
 void LoginDialog::setStatusMessage(const QString& text, bool isError) {

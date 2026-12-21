@@ -62,10 +62,12 @@ void BinaryStorage::overwriteAll(const vector<AntivirusRecord>& records) const {
     }
     out.close();
 
-    if (filesystem::exists(filePath)) {
-        filesystem::remove(filePath);
+    error_code ec;
+    filesystem::rename(tmp, filePath, ec);
+    if (ec) {
+        filesystem::remove(tmp, ec);
+        throw runtime_error("Ошибка файла: не удалось обновить файл каталога");
     }
-    filesystem::rename(tmp, filePath);
 }
 
 vector<AntivirusRecord> BinaryStorage::readAll() const {

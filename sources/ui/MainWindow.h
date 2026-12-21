@@ -20,7 +20,8 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    MainWindow(BinaryStorage& mainFile, BinaryStorage& filteredFile, AuthManager& authManager, const QString& userName, QWidget* parent = nullptr);
+    MainWindow(BinaryStorage& mainFile, BinaryStorage& filteredFile, AuthManager& authManager, const QString& userName,
+        int role = READER, QWidget* parent = nullptr);
 
 private slots:
     void onAdd();
@@ -33,12 +34,14 @@ private slots:
     void onCellClicked(int row, int column);
     void onCheckActualDates();
     void onExportSecondFile();
+    void onExportSecondFileCsv();
     void onViewSecondFile();
     void onShowStats();
     void onRegisterUser();
     void onChangePassword();
     void onExportCsv();
     void onImportCsv();
+    void onCompare();
 
 private:
     void setupUi();
@@ -46,6 +49,9 @@ private:
     void fillTable(const vector<AntivirusRecord>& list);
     int getSelectedIndex() const;
     QString buildShortDescription(const AntivirusRecord& rec) const;
+
+    int role;
+    bool isAdmin() const { return role == ADMIN; }
 
     BinaryStorage& mainStorage;
     BinaryStorage& filteredStorage;

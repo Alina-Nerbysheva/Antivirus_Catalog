@@ -11,7 +11,9 @@ AntivirusCatalog
 .vscode/
 
 # Локальные файлы данных (базы данных пользователей и каталога)
-data/*.bin
+data/
+
+*.csv
 
 # Системный мусор
 .DS_Store

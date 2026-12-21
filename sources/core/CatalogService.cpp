@@ -138,14 +138,14 @@ size_t exportToCsv(const string& filePath, const vector<AntivirusRecord>& items)
     if (!out.is_open()) {
         throw runtime_error("Ошибка файла: не удалось открыть файл для экспорта.");
     }
-    out << "Название;Разработчик;Версия;Дата обновления;Лицензия;Год выпуска;Защита;Скорость;Функции;Ложные тревоги;Активна\n";
+    out << "Название;Разработчик;Версия;Дата обновления;Лицензия;Год выпуска;Защита;Скорость;Функции;Ложные тревоги\n";
 
     size_t count = 0;
     for (size_t i = 0; i < items.size(); i++) {
         const AntivirusRecord& item = items[i];
         out << item.getName() << ";" << item.getVendor() << ";" << item.getVersion() << ";" << item.getUpdateDate() << ";" << item.getLicenseType() << ";"
             << item.getReleaseYear() << ";" << fixed << setprecision(1) << item.getScoreProtection() << ";" << item.getScorePerformance() << ";"
-            << item.getScoreFeatures() << ";" << item.getScoreFalsePos() << ";" << (item.getIsActive() ? 1 : 0) << "\n";
+            << item.getScoreFeatures() << ";" << item.getScoreFalsePos() << "\n";
         if (out.good()) {
             count++;
         }
@@ -165,19 +165,14 @@ size_t importFromCsv(const string& filePath, BinaryStorage& mainStorage, vector<
     size_t lineNum = 0;
     string line;
 
+    vector<AntivirusRecord> existing = mainStorage.readAll();
     while (getline(in, line)) {
         lineNum++;
-        if (line.empty()) {
-            continue;
-        }
-        if (lineNum == 1 && line.find("Название;") == 0) {
-            continue;
-        }
+        if (line.empty()) continue;
+        if (lineNum == 1 && (line.find("name;") == 0 || line.find("\xEF\xBB\xBFname;") == 0 || line.find("Название;") == 0)) continue;
         vector<string> cols = splitLine(line);
         if (cols.size() < 10) {
-            if (errors) {
-                errors->push_back("Строка " + to_string(lineNum) + ": мало полей.");
-            }
+            if (errors) errors->push_back("Строка " + to_string(lineNum) + ": мало полей.");
             continue;
         }
         try {
@@ -187,15 +182,26 @@ size_t importFromCsv(const string& filePath, BinaryStorage& mainStorage, vector<
             double perf = stod(cols[7]);
             double feat = stod(cols[8]);
             double fp = stod(cols[9]);
-            bool active = (cols.size() >= 11) ? (stoi(cols[10]) != 0) : true;
 
-            AntivirusRecord rec(cols[0], cols[1], cols[2], cols[3], lic, year, p, perf, feat, fp, active);
+            AntivirusRecord rec(cols[0], cols[1], cols[2], cols[3], lic, year, p, perf, feat, fp, true);
+            bool isDuplicate = false;
+            for (size_t i = 0; i < existing.size(); i++) {
+                if (lowerCopy(existing[i].getName()) == lowerCopy(rec.getName()) &&
+                    lowerCopy(existing[i].getVendor()) == lowerCopy(rec.getVendor()) &&
+                    lowerCopy(existing[i].getVersion()) == lowerCopy(rec.getVersion())) {
+                    isDuplicate = true;
+                    break;
+                }
+            }
+            if (isDuplicate) {
+                if (errors) errors->push_back("Строка " + to_string(lineNum) + ": дубликат пропущен");
+                continue;
+            }
+            existing.push_back(rec); // ловит дубликаты и внутри самого CSV
             mainStorage.appendRecord(rec);
             imported++;
         } catch (const exception& error) {
-            if (errors) {
-                errors->push_back("Строка " + to_string(lineNum) + ": " + error.what());
-            }
+            if (errors) errors->push_back("Строка " + to_string(lineNum) + ": " + error.what());
         }
     }
     return imported;

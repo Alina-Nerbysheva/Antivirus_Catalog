@@ -1,6 +1,9 @@
 #include "AuthManager.h"
 
+#include <QCryptographicHash>
+
 #include <cstring>
+#include <limits>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -12,7 +15,6 @@ AuthManager::AuthManager(string filePath) {
     authFilePath = filePath;
 }
 
-
 uint64_t AuthManager::makeSalt() const {
     random_device rd;
     mt19937_64 gen(rd());
@@ -20,12 +22,20 @@ uint64_t AuthManager::makeSalt() const {
 }
 
 uint64_t AuthManager::hashPassword(const string& password, uint64_t salt) const {
-    uint64_t hash = 14695981039346656037ULL ^ salt;
-    for (size_t i = 0; i < password.size(); i++) {
-        hash ^= (unsigned char)password[i];
-        hash *= 1099511628211ULL;
+    QByteArray data;
+    data.append(reinterpret_cast<const char*>(&salt), sizeof(salt));
+    data.append(password.c_str(), static_cast<int>(password.size()));
+
+    QByteArray catalog = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+    for (int i = 0; i < 1000; ++i) {
+        catalog = QCryptographicHash::hash(catalog + data, QCryptographicHash::Sha256);
     }
-    return hash;
+
+    uint64_t result = 0; // первые 8 байт SHA-256 как uint64_t
+    for (int i = 0; i < 8; ++i) {
+        result |= (uint64_t)(unsigned char)catalog[i] << (8 * i);
+    }
+    return result;
 }
 
 vector<UserCredentials> AuthManager::readUsers() const {
@@ -33,18 +43,18 @@ vector<UserCredentials> AuthManager::readUsers() const {
     if (!filesystem::exists(authFilePath)) {
         return users;
     }
-
     uintmax_t fileSize = filesystem::file_size(authFilePath);
-    if (fileSize == 0) {
-        return users;
-    }
+    if (fileSize == 0) return users;
     if (fileSize % sizeof(UserCredentials) != 0) {
-        throw runtime_error("Ошибка файла: файл пользователей повреждён.");
+        throw runtime_error("Ошибка файла: файл пользователей (users.bin) повреждён");
     }
-
+    const uintmax_t maxEntries = static_cast<uintmax_t>(numeric_limits<size_t>::max() / sizeof(UserCredentials));
+    if (fileSize / sizeof(UserCredentials) > maxEntries) {
+        throw runtime_error("Ошибка файла: слишком большой размер файла пользователей.");
+    }
     ifstream in(authFilePath, ios::binary);
     if (!in.is_open()) {
-        throw runtime_error("Ошибка файла: не удалось открыть файл пользователей.");
+        throw runtime_error("Ошибка файла: не удалось открыть файл пользователей (users.bin)");
     }
 
     size_t count = (size_t)(fileSize / sizeof(UserCredentials));
@@ -73,7 +83,7 @@ void AuthManager::writeUsers(const vector<UserCredentials>& users) const {
     string tempFile = authFilePath + ".tmp";
     ofstream out(tempFile, ios::binary | ios::trunc);
     if (!out.is_open()) {
-        throw runtime_error("Ошибка файла: не удалось открыть временный файл пользователей.");
+        throw runtime_error("Ошибка файла: не удалось открыть временный файл пользователей");
     }
 
     for (size_t i = 0; i < users.size(); i++) {
@@ -81,15 +91,17 @@ void AuthManager::writeUsers(const vector<UserCredentials>& users) const {
         if (!out.good()) {
             out.close();
             filesystem::remove(tempFile);
-            throw runtime_error("Ошибка файла: ошибка записи данных пользователя.");
+            throw runtime_error("Ошибка файла: ошибка записи данных пользователя");
         }
     }
     out.close();
 
-    if (filesystem::exists(authFilePath)) {
-        filesystem::remove(authFilePath);
+    error_code ec;
+    filesystem::rename(tempFile, authFilePath, ec);
+    if (ec) {
+        filesystem::remove(tempFile, ec);
+        throw runtime_error("Ошибка файла: не удалось обновить файл пользователей");
     }
-    filesystem::rename(tempFile, authFilePath);
 }
 
 bool AuthManager::isInitialized() const {
@@ -100,20 +112,24 @@ bool AuthManager::isInitialized() const {
     return fileSize >= sizeof(UserCredentials) && (fileSize % sizeof(UserCredentials) == 0);
 }
 
-void AuthManager::registerUser(const string& login, const string& password) {
+void AuthManager::registerUser(const string& login, const string& password, int role) {
+    if (role != ADMIN && role != READER) {
+        role = READER;
+    }
     if (login.empty() || login.size() >= MAX_LOGIN_LEN) {
-        throw runtime_error("Ошибка доступа: логин должен быть от 1 до 31 символа.");
+        throw runtime_error("Ошибка доступа: логин должен быть от 1 до 31 символа");
     }
     if (password.size() < 4) {
-        throw runtime_error("Ошибка доступа: пароль должен быть не короче 4 символов.");
+        throw runtime_error("Ошибка доступа: пароль должен быть не короче 4 символов");
     }
-
     vector<UserCredentials> users = readUsers();
     for (size_t i = 0; i < users.size(); i++) {
         if (string(users[i].login) == login) {
-            throw runtime_error("Ошибка доступа: пользователь с таким логином уже существует.");
+            throw runtime_error("Ошибка доступа: пользователь с таким логином уже существует");
         }
     }
+    if (users.empty()) { role = ADMIN; }
+
     UserCredentials creds;
     memset(&creds, 0, sizeof(creds));
     for (size_t i = 0; i < login.size(); i++) {
@@ -121,16 +137,27 @@ void AuthManager::registerUser(const string& login, const string& password) {
     }
     creds.salt = makeSalt();
     creds.passwordHash = hashPassword(password, creds.salt);
-
+    creds.role = role;
     users.push_back(creds);
     writeUsers(users);
 }
 
-bool AuthManager::verifyLogin(const string& login, const string& password) const {
-    if (!isInitialized()) {
-        throw runtime_error("Ошибка доступа: пользователи ещё не зарегистрированы.");
+int AuthManager::getRole(const string& login) const {
+    vector<UserCredentials> users = readUsers();
+    for (size_t i = 0; i < users.size(); i++) {
+        if (string(users[i].login) == login) { return (users[i].role == ADMIN) ? ADMIN : READER; }
     }
+    return READER;
 
+}
+
+bool AuthManager::verifyLogin(const string& login, const string& password) const {
+    if (login.empty()) {
+        return false;
+    }
+    if (!isInitialized()) {
+        throw runtime_error("Ошибка доступа: пользователи ещё не зарегистрированы");
+    }
     vector<UserCredentials> users = readUsers();
     for (size_t i = 0; i < users.size(); i++) {
         if (string(users[i].login) == login) {
