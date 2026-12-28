@@ -20,8 +20,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    MainWindow(BinaryStorage& mainFile, BinaryStorage& filteredFile, AuthManager& authManager, const QString& userName,
-        int role = READER, QWidget* parent = nullptr);
+    MainWindow(BinaryStorage& mainFile, BinaryStorage& filteredFile, AuthManager& authManager, const QString& userName, int role = READER, QWidget* parent = nullptr);
 
 private slots:
     void onAdd();
@@ -42,6 +41,11 @@ private slots:
     void onExportCsv();
     void onImportCsv();
     void onCompare();
+    void onExportJson();
+    void onImportJson();
+    void onImportFolder();
+    void onVerifyAgainstReference();
+    void onShowHistory();
 
 private:
     void setupUi();
@@ -67,6 +71,7 @@ private:
     QTableWidget* table;
     QLineEdit* searchEdit;
     QLabel* statusLabel;
+    QStringList mismatchKeys; 
 };
 
 #endif

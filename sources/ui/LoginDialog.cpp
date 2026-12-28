@@ -114,13 +114,13 @@ void LoginDialog::onSubmit() {
         return;
     }
     if (dialogMode == LOGIN_MODE_REGISTER) {
-        if (getPassword().size() < 4) {
-            setStatusMessage("Пароль должен быть не короче 4 символов.", true);
+        if (getPassword().size() < 6) {
+            setStatusMessage("Пароль должен быть не короче 6 символов", true);
             passwordEdit->setFocus();
             return;
         }
         if (getPassword() != getConfirmPassword()) {
-            setStatusMessage("Пароли не совпадают.", true);
+            setStatusMessage("Пароли не совпадают", true);
             confirmEdit->setFocus();
             return;
         }

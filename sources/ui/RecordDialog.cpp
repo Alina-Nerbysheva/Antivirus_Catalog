@@ -1,4 +1,5 @@
 #include "RecordDialog.h"
+#include "Record.h"
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -19,27 +20,10 @@ static QDoubleSpinBox* makeScoreBox(QWidget* parent) {
     return box;
 }
 
-static bool isValidDateText(const QString& date) {
-    if (date.size() != 10 || date[4] != '-' || date[7] != '-') {
-        return false;
-    }
-    for (int i = 0; i < date.size(); i++) {
-        if (i == 4 || i == 7) {
-            continue;
-        }
-        if (!date[i].isDigit()) {
-            return false;
-        }
-    }
-    int month = date.mid(5, 2).toInt();
-    int day = date.mid(8, 2).toInt();
-    return month >= 1 && month <= 12 && day >= 1 && day <= 31;
-}
-
 RecordDialog::RecordDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle("Запись антивируса");
     setModal(true);
-    resize(400, 360);
+    resize(460, 540);
 
     QVBoxLayout* mainLayout = new QVBoxLayout(this);
     QFormLayout* form = new QFormLayout();
@@ -75,6 +59,23 @@ RecordDialog::RecordDialog(QWidget* parent) : QDialog(parent) {
     form->addRow("Ложные тревоги (0-10):", falsePosSpin);
     mainLayout->addLayout(form);
 
+    urlEdit = new QLineEdit(this);
+    urlEdit->setPlaceholderText("https://...");
+
+    notesEdit = new QLineEdit(this);
+    notesEdit->setPlaceholderText("Свободная заметка");
+
+    platformsEdit = new QLineEdit("Windows", this);
+    platformsEdit->setPlaceholderText("Windows, Linux, macOS");
+
+    tagsEdit = new QLineEdit(this);
+    tagsEdit->setPlaceholderText("бесплатный, для игр, корпоративный");
+
+    form->addRow("URL:", urlEdit);
+    form->addRow("Заметки:", notesEdit);
+    form->addRow("Платформы:", platformsEdit);
+    form->addRow("Теги:", tagsEdit);
+
     QHBoxLayout* buttons = new QHBoxLayout();
     buttons->addStretch();
     QPushButton* cancelBtn = new QPushButton("Отмена", this);
@@ -104,6 +105,11 @@ void RecordDialog::setItem(const AntivirusUiItem& item) {
     performanceSpin->setValue(item.scorePerformance);
     featuresSpin->setValue(item.scoreFeatures);
     falsePosSpin->setValue(item.scoreFalsePos);
+
+    urlEdit->setText(item.url);
+    notesEdit->setText(item.notes);
+    platformsEdit->setText(item.platforms);
+    tagsEdit->setText(item.tags);
 }
 
 AntivirusUiItem RecordDialog::getItem() const {
@@ -118,30 +124,53 @@ AntivirusUiItem RecordDialog::getItem() const {
     item.scorePerformance = performanceSpin->value();
     item.scoreFeatures = featuresSpin->value();
     item.scoreFalsePos = falsePosSpin->value();
+    item.url = urlEdit->text().trimmed();
+    item.notes = notesEdit->text().trimmed();
+    item.platforms = platformsEdit->text().trimmed();
+    item.tags = tagsEdit->text().trimmed();
     return item;
 }
 
 void RecordDialog::onSave() {
     if (nameEdit->text().trimmed().isEmpty()) {
-        QMessageBox::warning(this, "Проверка", "Введите название антивируса.");
+        QMessageBox::warning(this, "Проверка", "Введите название антивируса");
         nameEdit->setFocus();
         return;
     }
     if (vendorEdit->text().trimmed().isEmpty()) {
-        QMessageBox::warning(this, "Проверка", "Введите разработчика.");
+        QMessageBox::warning(this, "Проверка", "Введите разработчика");
         vendorEdit->setFocus();
         return;
     }
     if (versionEdit->text().trimmed().isEmpty()) {
-        QMessageBox::warning(this, "Проверка", "Введите версию.");
+        QMessageBox::warning(this, "Проверка", "Введите версию");
         versionEdit->setFocus();
         return;
     }
     QString dateText = updateDateEdit->text().trimmed();
-    if (!isValidDateText(dateText)) {
-        QMessageBox::warning(this, "Проверка", "Введите дату обновления в формате ГГГГ-ММ-ДД.");
+    if (!AntivirusRecord::isValidDateString(dateText.toStdString())) {
+        QMessageBox::warning(
+            this, "Проверка",
+            "Введите существующую дату в формате ГГГГ-ММ-ДД "
+            "(год " + QString::number(MIN_YEAR) + "-" + QString::number(MAX_YEAR) + ")"
+        );
         updateDateEdit->setFocus();
         return;
+    }
+    QString urlText = urlEdit->text().trimmed();
+    if (!urlText.isEmpty() && !urlText.startsWith("http://") && !urlText.startsWith("https://")) {
+        QMessageBox::warning(this, "Проверка", "URL должен начинаться с http:// или https://");
+        urlEdit->setFocus();
+        return;
+    }
+    QStringList platforms = platformsEdit->text().split(';', Qt::SkipEmptyParts);
+    for (const QString& p : platforms) {
+        QString trimmed = p.trimmed();
+        if (trimmed != "Windows" && trimmed != "Linux" && trimmed != "macOS") {
+            QMessageBox::warning(this, "Проверка", "Платформа должна быть Windows, Linux или macOS. Получено: " + trimmed);
+            platformsEdit->setFocus();
+            return;
+        }
     }
     accept();
 }

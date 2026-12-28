@@ -20,6 +20,11 @@ struct AntivirusUiItem {
     double scorePerformance;
     double scoreFeatures;
     double scoreFalsePos;
+
+    QString url;
+    QString notes;
+    QString platforms;
+    QString tags;  
 };
 
 class RecordDialog : public QDialog {
@@ -45,6 +50,10 @@ private:
     QDoubleSpinBox* performanceSpin;
     QDoubleSpinBox* featuresSpin;
     QDoubleSpinBox* falsePosSpin;
+    QLineEdit* urlEdit;
+    QLineEdit* notesEdit;
+    QLineEdit* platformsEdit;
+    QLineEdit* tagsEdit;
 };
 
 #endif

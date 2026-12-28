@@ -16,7 +16,13 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
 
     QDir().mkpath("data");
-
+    if (!QFile::exists("data/reference.json")) {
+        QFile f("data/reference.json");
+        if (f.open(QIODevice::WriteOnly)) {
+            f.write("{\n  \"version\": 1,\n  \"records\": []\n}\n");
+            f.close();
+        }
+    }
     string authPath = "data/users.bin";
     string catalogPath = "data/catalog.bin";
     string filteredPath = "data/filtered.bin";
@@ -73,7 +79,6 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
-
         BinaryStorage mainStorage(catalogPath);
         BinaryStorage filteredStorage(filteredPath);
         mainStorage.createEmptyIfNotExists();

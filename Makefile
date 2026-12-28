@@ -1,12 +1,13 @@
 CXX = g++
-CXXFLAGS = -std=c++17 -Wall -Wextra -g -Isources -Isources/core -Isources/ui
+CXXFLAGS = -std=c++17 -Wall -Wextra -g -Isources -Isources/core -Isources/ui -Isources/json
 
-# Пробуем Qt6, если его нет — берём Qt5
+QT_MODULES := Widgets Network
 QT_PKG := $(shell pkg-config --exists Qt6Widgets && echo Qt6Widgets || echo Qt5Widgets)
-QT_CFLAGS := $(shell pkg-config --cflags $(QT_PKG))
-QT_LIBS := $(shell pkg-config --libs $(QT_PKG))
+QT_VER := $(shell pkg-config --exists Qt6Widgets && echo Qt6 || echo Qt5)
 
-# Утилита moc для нужного Qt
+QT_CFLAGS := $(shell pkg-config --cflags $(foreach m,$(QT_MODULES),$(QT_VER)$(m)))
+QT_LIBS   := $(shell pkg-config --libs   $(foreach m,$(QT_MODULES),$(QT_VER)$(m)))
+
 MOC := $(shell pkg-config --variable=libexecdir $(QT_PKG) 2>/dev/null)/moc
 ifeq ($(wildcard $(MOC)),)
 	MOC := $(firstword $(wildcard /usr/lib/qt6/libexec/moc /usr/lib/x86_64-linux-gnu/qt6/libexec/moc /usr/lib/qt5/bin/moc) $(shell command -v moc6 moc5 moc 2>/dev/null))
@@ -23,6 +24,7 @@ SRCS = \
 	sources/core/AuthManager.cpp \
 	sources/core/BinaryStorage.cpp \
 	sources/core/CatalogService.cpp \
+	sources/core/JsonSerializer.cpp \
 	sources/ui/LoginDialog.cpp \
 	sources/ui/RecordDialog.cpp \
 	sources/ui/MainWindow.cpp 
